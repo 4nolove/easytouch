@@ -1,0 +1,54 @@
+name: Build EasyTouch APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [master]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 拉取源码
+        uses: actions/checkout@v4
+
+      # AGP 8.13.0 要求 JDK 17；ubuntu-latest 已预装 Android SDK (ANDROID_HOME)
+      - name: 配置 JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+
+      - name: 接受 SDK 许可并补装 SDK 36 组件
+        run: |
+          SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKM" --licenses > /dev/null 2>&1 || true
+          "$SDKM" "platforms;android-36" "build-tools;35.0.0" > /dev/null 2>&1 || true
+
+      - name: 赋予 gradlew 执行权限
+        run: chmod +x gradlew
+
+      - name: 编译 debug APK
+        run: ./gradlew assembleDebug --no-daemon --stacktrace
+
+      - name: 上传 APK 构件
+        uses: actions/upload-artifact@v4
+        with:
+          name: easytouch-debug
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+
+      - name: 发布到 Releases（可选）
+        if: github.event_name == 'workflow_dispatch'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="build-$(date -u +%Y%m%d%H%M%S)"
+          gh release create "$TAG" app/build/outputs/apk/debug/app-debug.apk \
+            --title "EasyTouch debug $TAG" \
+            --notes "GitHub Actions 自动构建，debug 签名，minSdk 24 / targetSdk 36"
